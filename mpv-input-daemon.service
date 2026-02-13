@@ -1,0 +1,16 @@
+[Unit]
+Description=MPV Input Daemon - Forward macro pad keys to mpv via IPC
+After=video-monitor.service
+
+[Service]
+Type=simple
+User=kjc
+ExecStart=/usr/bin/python3 /home/kjc/mpv-input-daemon.py
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mpv-input-daemon
+
+[Install]
+WantedBy=multi-user.target
