@@ -99,12 +99,43 @@ while true; do
         log "File stable. Size: $(stat -c%s "$CURRENT_FILE" 2>/dev/null || echo '?') bytes"
     fi
 
-    # Play one iteration
-    log "Playing: $(basename "$CURRENT_FILE")"
-    ~/run3d.sh "$CURRENT_FILE" &
+    # Loop seamlessly (--loop-file seeks to start without re-initing DRM)
+    log "Playing (loop): $(basename "$CURRENT_FILE")"
+    ~/run3d.sh "$CURRENT_FILE" --loop-file=inf &
     MPV_PID=$!
-    wait "$MPV_PID" || true
-    MPV_PID=""
+
+    # Poll for new videos while playing; interrupt if one appears
+    NEW_VIDEO=""
+    while kill -0 "$MPV_PID" 2>/dev/null; do
+        sleep "$POLL_INTERVAL"
+
+        if [[ ! -d "$WATCH_DIR" ]]; then
+            err "Directory gone during playback, stopping player..."
+            kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
+            MPV_PID=""
+            CURRENT_FILE=""
+            break
+        fi
+
+        NEWEST=$(find_newest)
+        if [[ -n "$NEWEST" && "$NEWEST" != "$CURRENT_FILE" ]]; then
+            log "New video detected during playback: $(basename "$NEWEST")"
+            if wait_stable "$NEWEST"; then
+                log "Interrupting current playback for new video."
+                kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
+                MPV_PID=""
+                CURRENT_FILE="$NEWEST"
+                log "File stable. Size: $(stat -c%s "$CURRENT_FILE" 2>/dev/null || echo '?') bytes"
+                break
+            fi
+        fi
+    done
+
+    # Wait for player to finish if it's still running (normal end-of-file)
+    if [[ -n "$MPV_PID" ]]; then
+        wait "$MPV_PID" 2>/dev/null || true
+        MPV_PID=""
+    fi
 
     # Brief pause to prevent tight loop on corrupt/unplayable files
     sleep 0.5
