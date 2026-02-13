@@ -1,0 +1,23 @@
+[Unit]
+Description=Video Monitor - Play newest video in loop
+After=network-online.target mnt-unraid.mount
+Requires=mnt-unraid.mount
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kjc
+Environment=WATCH_DIR=/mnt/unraid/R-DMOutput
+Environment=POLL_INTERVAL=5
+Environment=STABLE_CHECKS=3
+Environment=STABLE_INTERVAL=2
+ExecStart=/home/kjc/video-monitor.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=video-monitor
+
+[Install]
+WantedBy=multi-user.target

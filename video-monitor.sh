@@ -1,0 +1,111 @@
+#!/bin/bash
+# video-monitor.sh - Monitor a directory for .mp4 files, play the newest in a loop.
+# Usage: video-monitor.sh <directory>
+# Designed to run as a systemd service. Calls ~/run3d.sh for playback.
+
+set -euo pipefail
+
+WATCH_DIR="${1:-${WATCH_DIR:?Usage: $0 <directory> or set WATCH_DIR}}"
+POLL_INTERVAL="${POLL_INTERVAL:-5}"
+STABLE_CHECKS="${STABLE_CHECKS:-3}"
+STABLE_INTERVAL="${STABLE_INTERVAL:-2}"
+MPV_PID=""
+
+log() { echo "[$(date '+%H:%M:%S')] $*"; }
+err() { echo "[$(date '+%H:%M:%S')] ERROR: $*" >&2; }
+
+cleanup() {
+    log "Shutting down..."
+    if [[ -n "$MPV_PID" ]] && kill -0 "$MPV_PID" 2>/dev/null; then
+        kill "$MPV_PID" 2>/dev/null
+        wait "$MPV_PID" 2>/dev/null || true
+    fi
+    exit 0
+}
+trap cleanup SIGTERM SIGINT
+
+# Wait for the watch directory to be accessible (handles NFS mount delays)
+wait_for_dir() {
+    while [[ ! -d "$WATCH_DIR" ]]; do
+        log "Waiting for $WATCH_DIR to become accessible..."
+        sleep "$POLL_INTERVAL"
+    done
+}
+
+# Find the newest .mp4 by mtime. Prints path or empty string.
+find_newest() {
+    # Run in subshell without pipefail to avoid SIGPIPE from head closing sort
+    ( set +o pipefail
+      find "$WATCH_DIR" -maxdepth 3 -name '*.mp4' -printf '%T@ %p\n' 2>/dev/null \
+          | sort -rn 2>/dev/null \
+          | head -1 \
+          | cut -d' ' -f2-
+    ) || true
+}
+
+# Wait for file size to stabilize (NFS write protection)
+wait_stable() {
+    local file="$1"
+    local prev_size=-1
+    local checks=0
+
+    while (( checks < STABLE_CHECKS )); do
+        local size
+        size=$(stat -c%s "$file" 2>/dev/null) || return 1
+        if [[ "$size" == "$prev_size" ]]; then
+            (( checks++ ))
+        else
+            checks=0
+            prev_size="$size"
+        fi
+        sleep "$STABLE_INTERVAL"
+    done
+    return 0
+}
+
+# --- Main loop ---
+
+log "Video monitor starting. Watching: $WATCH_DIR"
+wait_for_dir
+
+CURRENT_FILE=""
+
+while true; do
+    # Check directory is still accessible (NFS drop recovery)
+    if [[ ! -d "$WATCH_DIR" ]]; then
+        err "Directory gone, waiting for recovery..."
+        CURRENT_FILE=""
+        wait_for_dir
+        log "Directory recovered."
+    fi
+
+    NEWEST=$(find_newest)
+
+    if [[ -z "$NEWEST" ]]; then
+        log "No .mp4 files found in $WATCH_DIR. Waiting..."
+        sleep "$POLL_INTERVAL"
+        continue
+    fi
+
+    # Switch to new file if different from current
+    if [[ "$NEWEST" != "$CURRENT_FILE" ]]; then
+        log "New video detected: $(basename "$NEWEST")"
+        if ! wait_stable "$NEWEST"; then
+            err "File disappeared during stability check, retrying..."
+            sleep "$POLL_INTERVAL"
+            continue
+        fi
+        CURRENT_FILE="$NEWEST"
+        log "File stable. Size: $(stat -c%s "$CURRENT_FILE" 2>/dev/null || echo '?') bytes"
+    fi
+
+    # Play one iteration
+    log "Playing: $(basename "$CURRENT_FILE")"
+    ~/run3d.sh "$CURRENT_FILE" &
+    MPV_PID=$!
+    wait "$MPV_PID" || true
+    MPV_PID=""
+
+    # Brief pause to prevent tight loop on corrupt/unplayable files
+    sleep 0.5
+done
