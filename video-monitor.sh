@@ -9,6 +9,7 @@ WATCH_DIR="${1:-${WATCH_DIR:?Usage: $0 <directory> or set WATCH_DIR}}"
 POLL_INTERVAL="${POLL_INTERVAL:-5}"
 STABLE_CHECKS="${STABLE_CHECKS:-3}"
 STABLE_INTERVAL="${STABLE_INTERVAL:-2}"
+HDMI_STATUS_DIR="/sys/class/drm"
 MPV_PID=""
 
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
@@ -63,6 +64,32 @@ wait_stable() {
     return 0
 }
 
+# Check if any HDMI monitor is connected
+monitor_connected() {
+    for status in "$HDMI_STATUS_DIR"/card*-HDMI*/status; do
+        [[ -f "$status" ]] && [[ "$(cat "$status" 2>/dev/null)" == "connected" ]] && return 0
+    done
+    return 1
+}
+
+# Wait until a monitor is connected
+wait_for_monitor() {
+    while ! monitor_connected; do
+        log "No monitor connected. Waiting..."
+        sleep "$POLL_INTERVAL"
+    done
+    log "Monitor connected."
+}
+
+# Kill playback if running
+kill_player() {
+    if [[ -n "$MPV_PID" ]] && kill -0 "$MPV_PID" 2>/dev/null; then
+        log "Stopping playback (monitor disconnected)."
+        kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
+        MPV_PID=""
+    fi
+}
+
 # --- Main loop ---
 
 log "Video monitor starting. Watching: $WATCH_DIR"
@@ -71,6 +98,13 @@ wait_for_dir
 CURRENT_FILE=""
 
 while true; do
+    # Wait for monitor before doing anything
+    if ! monitor_connected; then
+        kill_player
+        CURRENT_FILE=""
+        wait_for_monitor
+    fi
+
     # Check directory is still accessible (NFS drop recovery)
     if [[ ! -d "$WATCH_DIR" ]]; then
         err "Directory gone, waiting for recovery..."
@@ -108,6 +142,13 @@ while true; do
     NEW_VIDEO=""
     while kill -0 "$MPV_PID" 2>/dev/null; do
         sleep "$POLL_INTERVAL"
+
+        # Stop playback if monitor disconnected
+        if ! monitor_connected; then
+            kill_player
+            CURRENT_FILE=""
+            break
+        fi
 
         if [[ ! -d "$WATCH_DIR" ]]; then
             err "Directory gone during playback, stopping player..."
