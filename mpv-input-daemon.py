@@ -47,7 +47,7 @@ NAV_KEYS = {
 
 def get_video_list():
     """Scan watch dir for .mp4 files, sorted by mtime (newest first)."""
-    files = glob.glob(os.path.join(WATCH_DIR, "**", "*.mp4"), recursive=True)
+    files = glob.glob(os.path.join(WATCH_DIR, "**", "*RGBD.mp4"), recursive=True)
     files.sort(key=lambda f: os.path.getmtime(f), reverse=True)
     return files
 

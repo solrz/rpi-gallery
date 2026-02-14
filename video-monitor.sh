@@ -36,7 +36,7 @@ wait_for_dir() {
 find_newest() {
     # Run in subshell without pipefail to avoid SIGPIPE from head closing sort
     ( set +o pipefail
-      find "$WATCH_DIR" -maxdepth 3 -name '*.mp4' -printf '%T@ %p\n' 2>/dev/null \
+      find "$WATCH_DIR" -maxdepth 3 -name '*RGBD.mp4' -printf '%T@ %p\n' 2>/dev/null \
           | sort -rn 2>/dev/null \
           | head -1 \
           | cut -d' ' -f2-
@@ -82,7 +82,7 @@ while true; do
     NEWEST=$(find_newest)
 
     if [[ -z "$NEWEST" ]]; then
-        log "No .mp4 files found in $WATCH_DIR. Waiting..."
+        log "No RGBD.mp4 files found in $WATCH_DIR. Waiting..."
         sleep "$POLL_INTERVAL"
         continue
     fi
