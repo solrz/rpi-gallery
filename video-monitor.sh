@@ -11,6 +11,7 @@ STABLE_CHECKS="${STABLE_CHECKS:-3}"
 STABLE_INTERVAL="${STABLE_INTERVAL:-2}"
 HDMI_STATUS_DIR="/sys/class/drm"
 MPV_PID=""
+MPV_SOCKET="/tmp/mpv-socket"
 
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
 err() { echo "[$(date '+%H:%M:%S')] ERROR: $*" >&2; }
@@ -37,7 +38,7 @@ wait_for_dir() {
 find_newest() {
     # Run in subshell without pipefail to avoid SIGPIPE from head closing sort
     ( set +o pipefail
-      find "$WATCH_DIR" -maxdepth 3 -name '*RGBD.mp4' -printf '%T@ %p\n' 2>/dev/null \
+      find "$WATCH_DIR" -maxdepth 3 -name '*RGBD.mp4' -not -name '_tmp_*' -printf '%T@ %p\n' 2>/dev/null \
           | sort -rn 2>/dev/null \
           | head -1 \
           | cut -d' ' -f2-
@@ -88,6 +89,18 @@ kill_player() {
         kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
         MPV_PID=""
     fi
+}
+
+# Send loadfile command to mpv via IPC socket (avoids kill/restart and DRM re-init)
+mpv_loadfile() {
+    local file="$1"
+    python3 -c "
+import socket, json, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('$MPV_SOCKET')
+s.sendall((json.dumps({'command': ['loadfile', sys.argv[1]]}) + '\n').encode())
+s.close()
+" "$file" 2>/dev/null
 }
 
 # --- Main loop ---
@@ -162,12 +175,13 @@ while true; do
         if [[ -n "$NEWEST" && "$NEWEST" != "$CURRENT_FILE" ]]; then
             log "New video detected during playback: $(basename "$NEWEST")"
             if wait_stable "$NEWEST"; then
-                log "Interrupting current playback for new video."
-                kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
-                MPV_PID=""
-                CURRENT_FILE="$NEWEST"
-                log "File stable. Size: $(stat -c%s "$CURRENT_FILE" 2>/dev/null || echo '?') bytes"
-                break
+                log "Switching via IPC: $(basename "$NEWEST")"
+                if mpv_loadfile "$NEWEST"; then
+                    CURRENT_FILE="$NEWEST"
+                    log "File stable. Size: $(stat -c%s "$CURRENT_FILE" 2>/dev/null || echo '?') bytes"
+                else
+                    err "IPC loadfile failed, will retry next poll."
+                fi
             fi
         fi
     done
