@@ -85,8 +85,19 @@ wait_for_monitor() {
 # Kill playback if running
 kill_player() {
     if [[ -n "$MPV_PID" ]] && kill -0 "$MPV_PID" 2>/dev/null; then
-        log "Stopping playback (monitor disconnected)."
-        kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
+        log "Stopping playback (PID $MPV_PID)."
+        kill "$MPV_PID" 2>/dev/null
+        # Wait briefly for graceful exit, then force kill
+        local i=0
+        while (( i < 10 )) && kill -0 "$MPV_PID" 2>/dev/null; do
+            sleep 0.2
+            (( i++ ))
+        done
+        if kill -0 "$MPV_PID" 2>/dev/null; then
+            log "Force killing mpv (PID $MPV_PID)."
+            kill -9 "$MPV_PID" 2>/dev/null
+        fi
+        wait "$MPV_PID" 2>/dev/null || true
         MPV_PID=""
     fi
 }
