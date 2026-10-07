@@ -5,7 +5,14 @@
 
 set -euo pipefail
 
-WATCH_DIR="${1:-${WATCH_DIR:?Usage: $0 <directory> or set WATCH_DIR}}"
+# Support colon-separated WATCH_DIRS; fall back to WATCH_DIR for compat
+if [[ -n "${WATCH_DIRS:-}" ]]; then
+    IFS=':' read -ra DIRS <<< "$WATCH_DIRS"
+elif [[ -n "${1:-}" || -n "${WATCH_DIR:-}" ]]; then
+    DIRS=("${1:-$WATCH_DIR}")
+else
+    echo "Usage: $0 <directory> or set WATCH_DIRS / WATCH_DIR" >&2; exit 1
+fi
 POLL_INTERVAL="${POLL_INTERVAL:-5}"
 STABLE_CHECKS="${STABLE_CHECKS:-3}"
 STABLE_INTERVAL="${STABLE_INTERVAL:-2}"
@@ -26,19 +33,21 @@ cleanup() {
 }
 trap cleanup SIGTERM SIGINT
 
-# Wait for the watch directory to be accessible (handles NFS mount delays)
-wait_for_dir() {
-    while [[ ! -d "$WATCH_DIR" ]]; do
-        log "Waiting for $WATCH_DIR to become accessible..."
-        sleep "$POLL_INTERVAL"
+# Wait for all watch directories to be accessible (handles NFS mount delays)
+wait_for_dirs() {
+    for dir in "${DIRS[@]}"; do
+        while [[ ! -d "$dir" ]]; do
+            log "Waiting for $dir to become accessible..."
+            sleep "$POLL_INTERVAL"
+        done
     done
 }
 
-# Find the newest .mp4 by mtime. Prints path or empty string.
+# Find the newest .mp4 by mtime across all watch directories.
 find_newest() {
     # Run in subshell without pipefail to avoid SIGPIPE from head closing sort
     ( set +o pipefail
-      find "$WATCH_DIR" -maxdepth 3 -name '*RGBD.mp4' -not -name '_tmp_*' -printf '%T@ %p\n' 2>/dev/null \
+      find "${DIRS[@]}" -maxdepth 3 -name '*RGBD.mp4' -not -name '_tmp_*' -printf '%T@ %p\n' 2>/dev/null \
           | sort -rn 2>/dev/null \
           | head -1 \
           | cut -d' ' -f2-
@@ -116,8 +125,8 @@ s.close()
 
 # --- Main loop ---
 
-log "Video monitor starting. Watching: $WATCH_DIR"
-wait_for_dir
+log "Video monitor starting. Watching: ${DIRS[*]}"
+wait_for_dirs
 
 CURRENT_FILE=""
 
@@ -129,18 +138,20 @@ while true; do
         wait_for_monitor
     fi
 
-    # Check directory is still accessible (NFS drop recovery)
-    if [[ ! -d "$WATCH_DIR" ]]; then
-        err "Directory gone, waiting for recovery..."
-        CURRENT_FILE=""
-        wait_for_dir
-        log "Directory recovered."
-    fi
+    # Check directories are still accessible (NFS drop recovery)
+    for dir in "${DIRS[@]}"; do
+        if [[ ! -d "$dir" ]]; then
+            err "$dir gone, waiting for recovery..."
+            CURRENT_FILE=""
+            while [[ ! -d "$dir" ]]; do sleep "$POLL_INTERVAL"; done
+            log "$dir recovered."
+        fi
+    done
 
     NEWEST=$(find_newest)
 
     if [[ -z "$NEWEST" ]]; then
-        log "No RGBD.mp4 files found in $WATCH_DIR. Waiting..."
+        log "No RGBD.mp4 files found. Waiting..."
         sleep "$POLL_INTERVAL"
         continue
     fi
@@ -174,8 +185,15 @@ while true; do
             break
         fi
 
-        if [[ ! -d "$WATCH_DIR" ]]; then
-            err "Directory gone during playback, stopping player..."
+        dirs_ok=true
+        for dir in "${DIRS[@]}"; do
+            if [[ ! -d "$dir" ]]; then
+                err "$dir gone during playback, stopping player..."
+                dirs_ok=false
+                break
+            fi
+        done
+        if [[ "$dirs_ok" != true ]]; then
             kill "$MPV_PID" 2>/dev/null; wait "$MPV_PID" 2>/dev/null || true
             MPV_PID=""
             CURRENT_FILE=""

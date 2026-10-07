@@ -35,7 +35,7 @@ local function render()
           .. "\\4c&H000000&\\4a&HA0&\\shad2"
           .. "\\fsp1}")
 
-    a:append("[<<] Prev   [\\N←] Bright−   [→] Bright+   [>>] Next")
+    a:append("[<<] Prev   [←] Bright−   [→] Bright −100/0   [>>] Next")
 
     mp.set_osd_ass(0, 0, a.text)
 end

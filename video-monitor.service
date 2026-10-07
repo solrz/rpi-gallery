@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=kjc
-Environment=WATCH_DIR=/mnt/unraid/R-DMOutput
+Environment=WATCH_DIRS=/mnt/unraid/R-DMOutput:/mnt/unraid-comfyui
 Environment=POLL_INTERVAL=5
 Environment=STABLE_CHECKS=3
 Environment=STABLE_INTERVAL=2

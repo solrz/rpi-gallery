@@ -33,10 +33,8 @@ WATCH_DIR = os.environ.get("WATCH_DIR", "/mnt/unraid/R-DMOutput")
 EVENT_DEVICES = ["/dev/input/event4", "/dev/input/event6"]
 
 # Keys that are handled directly via mpv commands
-BRIGHTNESS_KEYS = {
-    105: -1,  # KEY_LEFT -> brightness down
-    106:  1,  # KEY_RIGHT -> brightness up
-}
+BRIGHTNESS_DOWN_KEY = 105  # KEY_LEFT -> brightness -1
+BRIGHTNESS_TOGGLE_KEY = 106  # KEY_RIGHT -> toggle brightness 0/100
 
 # Keys for video navigation
 NAV_KEYS = {
@@ -193,14 +191,25 @@ def main():
             if ev_type != EV_KEY or ev_value != KEY_DOWN:
                 continue
 
-            if ev_code in BRIGHTNESS_KEYS:
-                val = BRIGHTNESS_KEYS[ev_code]
-                cmd = {"command": ["add", "brightness", val]}
-                print(f"Key {ev_code} -> brightness {val:+d}", flush=True)
+            if ev_code == BRIGHTNESS_DOWN_KEY:
+                cmd = {"command": ["add", "brightness", -1]}
+                print(f"Key {ev_code} -> brightness -1", flush=True)
                 ok = send_command(mpv_sock, cmd)
                 if ok:
-                    label = "Brightness +" if val > 0 else "Brightness -"
-                    send_command(mpv_sock, {"command": ["show-text", label, 1000]})
+                    send_command(mpv_sock, {"command": ["show-text", "Brightness -", 1000]})
+                if not ok:
+                    try:
+                        mpv_sock.close()
+                    except OSError:
+                        pass
+                    mpv_sock = None
+
+            elif ev_code == BRIGHTNESS_TOGGLE_KEY:
+                cmd = {"command": ["cycle-values", "brightness", "-100", "0"]}
+                print(f"Key {ev_code} -> brightness toggle 0/100", flush=True)
+                ok = send_command(mpv_sock, cmd)
+                if ok:
+                    send_command(mpv_sock, {"command": ["show-text", "Brightness Toggle", 1000]})
                 if not ok:
                     try:
                         mpv_sock.close()
